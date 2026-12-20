@@ -1,0 +1,52 @@
+name: Synthetic action pin validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/codeql-analysis.yml'
+      - '.github/workflows/dependency-review.yml'
+      - '.github/workflows/docker-build-push.yml'
+      - '.github/workflows/dockerci.yml'
+      - '.github/workflows/harvestview-container.yml'
+      - '.github/workflows/harvestview-e2e.yml'
+      - '.github/workflows/provider-smoke.yml'
+      - '.github/workflows/scorecards.yml'
+      - '.github/workflows/theHarvester.yml'
+      - '.github/workflows/synthetic-action-pins.yml'
+permissions:
+  contents: read
+jobs:
+  harden-runner-privacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: step-security/harden-runner
+          ref: 2729a7c62761011636927c1fdd6ae297c79cf96c
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Test post-job privacy with upstream fixtures
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test -- --runInBand --runTestsByPath src/post-privacy.test.ts
+  docker-daemon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          disable-telemetry: true
+      - name: Build and run an isolated synthetic container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          cd "$(mktemp -d)"
+          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("synthetic-pin-ok"); return 0; }' > smoke.c
+          cc -static -o smoke smoke.c
+          printf '%s\n' 'FROM scratch' 'COPY smoke /smoke' 'ENTRYPOINT ["/smoke"]' > Dockerfile
+          docker build --network=none -t local/pin-check:ci .
+          test "$(docker run --rm --network=none local/pin-check:ci)" = synthetic-pin-ok
